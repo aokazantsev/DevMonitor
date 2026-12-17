@@ -5,7 +5,7 @@ namespace DevMonitor
 {
     internal static class MetricRowsFormatter
     {
-        public static readonly int[] GroupSizes = { 2, 2, 4 };
+        public static readonly int[] BaseGroupSizes = { 2, 2, 4 };
 
         private const double BytesInGigabyte = 1024d * 1024d * 1024d;
         private const string NoValue = "—";
@@ -14,14 +14,20 @@ namespace DevMonitor
         private const float LoadWarning = 75f;
         private const float LoadCritical = 90f;
         private const int SingleDaemon = 1;
+        private const string SandboxLabel = "Песочница";
+        private const string SandboxAbandoned = "брошена";
+        private const string SandboxStarting = "поднимается";
+        private const int ThreadLabelLimit = 15;
+        private const string Ellipsis = "…";
 
         private static readonly ProcessUsageReport NoProcesses = new ProcessUsageReport(
-            new ProcessGroupUsage(0, 0), new ProcessGroupUsage(0, 0), new ProcessGroupUsage(0, 0), new ProcessGroupUsage(0, 0));
+            new ProcessGroupUsage(0, 0), new ProcessGroupUsage(0, 0), new ProcessGroupUsage(0, 0), new ProcessGroupUsage(0, 0),
+            new ProcessGroupUsage(0, 0));
 
         public static List<List<MetricRow>> Format(MetricsSnapshot snapshot)
         {
             ProcessUsageReport processes = snapshot.Processes ?? NoProcesses;
-            return new List<List<MetricRow>>
+            var groups = new List<List<MetricRow>>
             {
                 new List<MetricRow>
                 {
@@ -41,6 +47,36 @@ namespace DevMonitor
                     CountWithMemory("Воркеры", processes.Workers, int.MaxValue)
                 }
             };
+            if (snapshot.Sandbox != null) groups.Add(Sandbox(snapshot.Sandbox, processes.WslVm));
+            return groups;
+        }
+
+        private static List<MetricRow> Sandbox(SandboxLease lease, ProcessGroupUsage wslVm)
+        {
+            var state = new List<ValueSegment>();
+            if (lease.IsAbandoned) state.Add(new ValueSegment(SandboxAbandoned, Severity.Warning));
+            else if (lease.IsReady == false) state.Add(Plain(SandboxStarting));
+            if (state.Count > 0) state.Add(SeparatorSegment());
+            state.Add(Plain(wslVm.Count == 0 ? NoValue : Gigabytes(wslVm.Bytes)));
+            return new List<MetricRow>
+            {
+                new MetricRow(SandboxLabel, state.ToArray()),
+                new MetricRow(ThreadLabel(lease), Plain(SinceText(lease.Since)))
+            };
+        }
+
+        private static string ThreadLabel(SandboxLease lease)
+        {
+            string title = string.IsNullOrWhiteSpace(lease.ThreadTitle) ? lease.ShortThread : lease.ThreadTitle.Trim();
+            if (title.Length <= ThreadLabelLimit) return title;
+            return title.Substring(0, ThreadLabelLimit - 1).TrimEnd() + Ellipsis;
+        }
+
+        public static string SinceText(DateTime? since)
+        {
+            if (!since.HasValue) return NoValue;
+            string format = since.Value.Date == DateTime.Today ? "HH:mm" : "dd.MM HH:mm";
+            return "с " + since.Value.ToString(format);
         }
 
         private static MetricRow LoadWithTemperature(string label, float? load, float? temperature, TemperatureZones zones)
@@ -108,7 +144,7 @@ namespace DevMonitor
             return new ValueSegment(text, Severity.Normal);
         }
 
-        private static string Gigabytes(long bytes)
+        public static string Gigabytes(long bytes)
         {
             return string.Format("{0:0.0} ГБ", bytes / BytesInGigabyte);
         }

@@ -7,13 +7,15 @@ namespace DevMonitor
     {
         private const string StudioName = "studio64";
         private const string JavaName = "java";
+        private const string WslVmName = "vmmemWSL";
+        private const int Groups = 5;
 
         private readonly JavaProcessClassifier classifier = new JavaProcessClassifier();
 
         public ProcessUsageReport Read()
         {
-            var counts = new int[4];
-            var bytes = new long[4];
+            var counts = new int[Groups];
+            var bytes = new long[Groups];
             classifier.BeginPass();
             foreach (Process process in Process.GetProcesses())
             {
@@ -40,13 +42,15 @@ namespace DevMonitor
                 new ProcessGroupUsage(counts[0], bytes[0]),
                 new ProcessGroupUsage(counts[1], bytes[1]),
                 new ProcessGroupUsage(counts[2], bytes[2]),
-                new ProcessGroupUsage(counts[3], bytes[3]));
+                new ProcessGroupUsage(counts[3], bytes[3]),
+                new ProcessGroupUsage(counts[4], bytes[4]));
         }
 
         private int SlotOf(Process process)
         {
             string name = process.ProcessName;
             if (string.Equals(name, StudioName, StringComparison.OrdinalIgnoreCase)) return 0;
+            if (string.Equals(name, WslVmName, StringComparison.OrdinalIgnoreCase)) return 4;
             if (!string.Equals(name, JavaName, StringComparison.OrdinalIgnoreCase)) return -1;
             switch (classifier.Classify(process.Id))
             {

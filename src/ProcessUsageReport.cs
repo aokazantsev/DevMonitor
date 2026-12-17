@@ -6,13 +6,15 @@ namespace DevMonitor
         public readonly ProcessGroupUsage GradleDaemons;
         public readonly ProcessGroupUsage KotlinDaemons;
         public readonly ProcessGroupUsage Workers;
+        public readonly ProcessGroupUsage WslVm;
 
-        public ProcessUsageReport(ProcessGroupUsage studio, ProcessGroupUsage gradleDaemons, ProcessGroupUsage kotlinDaemons, ProcessGroupUsage workers)
+        public ProcessUsageReport(ProcessGroupUsage studio, ProcessGroupUsage gradleDaemons, ProcessGroupUsage kotlinDaemons, ProcessGroupUsage workers, ProcessGroupUsage wslVm)
         {
             Studio = studio;
             GradleDaemons = gradleDaemons;
             KotlinDaemons = kotlinDaemons;
             Workers = workers;
+            WslVm = wslVm;
         }
     }
 }

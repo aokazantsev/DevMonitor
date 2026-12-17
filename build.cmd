@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 set APP=DevMonitor
-set REFS=/r:System.Windows.Forms.dll /r:System.Drawing.dll
+set REFS=/r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll
 set EXTRA=/resource:src\app.ico,DevMonitor.app.ico
 
 if exist %APP%.exe del /f /q %APP%.exe >nul 2>&1

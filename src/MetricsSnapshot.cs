@@ -9,5 +9,6 @@ namespace DevMonitor
         public ulong RamUsedBytes;
         public ulong RamTotalBytes;
         public ProcessUsageReport Processes;
+        public SandboxLease Sandbox;
     }
 }

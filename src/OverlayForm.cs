@@ -25,6 +25,7 @@ namespace DevMonitor
         private const int WindowWidth = 232;
         private const int ContentPadding = 12;
         private const int RowHeight = 20;
+        private const int LabelGap = 6;
         private const int GroupGap = 11;
         private const int CornerRadius = 14;
         private const float FontSizePx = 13f;
@@ -53,9 +54,9 @@ namespace DevMonitor
         private readonly float scale;
         private readonly Font labelFont;
         private readonly Font valueFont;
-        private readonly Bitmap canvas;
-        private readonly Graphics canvasGraphics;
-        private readonly GraphicsPath backgroundShape;
+        private Bitmap canvas;
+        private Graphics canvasGraphics;
+        private GraphicsPath backgroundShape;
         private readonly Brush backgroundBrush = new SolidBrush(Background);
         private readonly Brush labelBrush = new SolidBrush(LabelText);
         private readonly Brush normalBrush = new SolidBrush(NormalText);
@@ -63,7 +64,7 @@ namespace DevMonitor
         private readonly Brush criticalBrush = new SolidBrush(CriticalText);
         private readonly Pen borderPen;
         private readonly Pen dividerPen;
-        private readonly StringFormat leftAligned = new StringFormat { LineAlignment = StringAlignment.Center };
+        private readonly StringFormat leftAligned = new StringFormat(StringFormatFlags.NoWrap) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
         private readonly StringFormat segmentFormat = CreateSegmentFormat();
         private string lastSignature;
         private readonly NotifyIcon trayIcon = new NotifyIcon();
@@ -74,6 +75,9 @@ namespace DevMonitor
         private readonly ToolStripMenuItem sensorProblemItem = new ToolStripMenuItem { Enabled = false };
         private readonly ToolStripMenuItem retrySensorsItem = new ToolStripMenuItem("Проверить датчики снова");
         private readonly ToolStripSeparator sensorSeparator = new ToolStripSeparator();
+        private readonly List<ToolStripItem> sandboxItems = new List<ToolStripItem>();
+        private MetricsSnapshot lastSnapshot;
+        private int liftedBy;
         private DateTime lastSlowTickLogUtc = DateTime.MinValue;
         private const int SlowTickMs = 2000;
         private bool? isStartupEnabled;
@@ -96,20 +100,47 @@ namespace DevMonitor
             scale = ReadDpiScale();
             labelFont = new Font("Segoe UI", FontSizePx * scale, FontStyle.Regular, GraphicsUnit.Pixel);
             valueFont = new Font("Segoe UI Semibold", FontSizePx * scale, FontStyle.Regular, GraphicsUnit.Pixel);
-            Size = new Size(Scaled(WindowWidth), ContentHeight());
+            Size = new Size(Scaled(WindowWidth), ContentHeight(MetricRowsFormatter.BaseGroupSizes));
             Location = positionStore.Load(Size);
             ConfigureTrayIcon();
 
-            canvas = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
-            canvasGraphics = Graphics.FromImage(canvas);
-            canvasGraphics.SmoothingMode = SmoothingMode.AntiAlias;
-            canvasGraphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            backgroundShape = RoundedRectangle(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Scaled(CornerRadius));
+            CreateCanvas();
             borderPen = new Pen(Border, Math.Max(1f, scale));
             dividerPen = new Pen(Divider, Math.Max(1f, scale));
 
             refreshTimer.Interval = RefreshIntervalMs;
             refreshTimer.Tick += OnRefreshTick;
+        }
+
+        private void CreateCanvas()
+        {
+            canvas = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
+            canvasGraphics = Graphics.FromImage(canvas);
+            canvasGraphics.SmoothingMode = SmoothingMode.AntiAlias;
+            canvasGraphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            backgroundShape = RoundedRectangle(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Scaled(CornerRadius));
+        }
+
+        private void DisposeCanvas()
+        {
+            canvasGraphics.Dispose();
+            canvas.Dispose();
+            backgroundShape.Dispose();
+        }
+
+        private void FitHeight(List<List<MetricRow>> groups)
+        {
+            var sizes = new int[groups.Count];
+            for (int index = 0; index < groups.Count; index++) sizes[index] = groups[index].Count;
+            int height = ContentHeight(sizes);
+            if (height == Height) return;
+            DisposeCanvas();
+            int top = Top + liftedBy;
+            Rectangle area = Screen.FromPoint(new Point(Left, top)).WorkingArea;
+            int overflow = top + height - Math.Max(area.Bottom, top + ContentHeight(MetricRowsFormatter.BaseGroupSizes));
+            liftedBy = Math.Max(0, Math.Min(overflow, top - area.Top));
+            Bounds = new Rectangle(Left, top - liftedBy, Width, height);
+            CreateCanvas();
         }
 
         protected override CreateParams CreateParams
@@ -254,7 +285,9 @@ namespace DevMonitor
                 return;
             }
             if (message.Msg != WmExitSizeMove) return;
-            if (Location != moveStartLocation) Usage.Hit("overlay.move");
+            if (Location == moveStartLocation) return;
+            liftedBy = 0;
+            Usage.Hit("overlay.move");
             positionStore.Save(Location);
         }
 
@@ -266,9 +299,7 @@ namespace DevMonitor
                 collector.Dispose();
                 labelFont.Dispose();
                 valueFont.Dispose();
-                canvasGraphics.Dispose();
-                canvas.Dispose();
-                backgroundShape.Dispose();
+                DisposeCanvas();
                 borderPen.Dispose();
                 dividerPen.Dispose();
                 foreach (Brush brush in new[] { backgroundBrush, labelBrush, normalBrush, warningBrush, criticalBrush })
@@ -290,6 +321,7 @@ namespace DevMonitor
                 lastSlowTickLogUtc = DateTime.UtcNow;
                 AppLog.Append("slow sensor read: " + watch.ElapsedMilliseconds + " ms");
             }
+            lastSnapshot = snapshot;
             recorder.Record(snapshot, DateTime.Now);
             UpdateSensorState();
             List<List<MetricRow>> groups = MetricRowsFormatter.Format(snapshot);
@@ -299,6 +331,7 @@ namespace DevMonitor
             if (signature == lastSignature) return;
             lastSignature = signature;
 
+            FitHeight(groups);
             canvasGraphics.Clear(Color.Transparent);
             canvasGraphics.FillPath(backgroundBrush, backgroundShape);
             canvasGraphics.DrawPath(borderPen, backgroundShape);
@@ -324,14 +357,18 @@ namespace DevMonitor
                 foreach (MetricRow row in groups[groupIndex])
                 {
                     var cell = new RectangleF(left, top, right - left, rowHeight);
-                    canvasGraphics.DrawString(row.Label, labelFont, labelBrush, cell, leftAligned);
-                    DrawSegmentsRightAligned(row.Segments, cell);
+                    float valueLeft = DrawSegmentsRightAligned(row.Segments, cell);
+                    float labelWidth = canvasGraphics.MeasureString(row.Label, labelFont, PointF.Empty, segmentFormat).Width;
+                    RectangleF labelCell = labelWidth <= valueLeft - left
+                        ? cell
+                        : new RectangleF(left, top, Math.Max(0f, valueLeft - left - Scaled(LabelGap)), rowHeight);
+                    canvasGraphics.DrawString(row.Label, labelFont, labelBrush, labelCell, leftAligned);
                     top += rowHeight;
                 }
             }
         }
 
-        private void DrawSegmentsRightAligned(ValueSegment[] segments, RectangleF cell)
+        private float DrawSegmentsRightAligned(ValueSegment[] segments, RectangleF cell)
         {
             float x = cell.Right;
             for (int index = segments.Length - 1; index >= 0; index--)
@@ -341,6 +378,7 @@ namespace DevMonitor
                 var segmentCell = new RectangleF(x, cell.Top, width + 1f, cell.Height);
                 canvasGraphics.DrawString(segments[index].Text, valueFont, BrushOf(segments[index].Severity), segmentCell, segmentFormat);
             }
+            return x;
         }
 
         private static StringFormat CreateSegmentFormat()
@@ -382,11 +420,11 @@ namespace DevMonitor
             return builder.ToString();
         }
 
-        private int ContentHeight()
+        private int ContentHeight(int[] groupSizes)
         {
             int rows = 0;
-            foreach (int size in MetricRowsFormatter.GroupSizes) rows += size;
-            int gaps = MetricRowsFormatter.GroupSizes.Length - 1;
+            foreach (int size in groupSizes) rows += size;
+            int gaps = groupSizes.Length - 1;
             return Scaled(ContentPadding * 2 + RowHeight * rows + GroupGap * gaps);
         }
 
@@ -484,6 +522,7 @@ namespace DevMonitor
                 sensorProblemItem.Text = problem ?? "";
                 sensorProblemItem.Visible = problem != null;
                 retrySensorsItem.Visible = problem != null;
+                ShowSandboxItems(menu);
                 sensorSeparator.Visible = problem != null;
                 if (!isStartupEnabled.HasValue) isStartupEnabled = Autostart.IsEnabled();
                 startupItem.Checked = isStartupEnabled.Value;
@@ -497,6 +536,24 @@ namespace DevMonitor
             if (collector.CpuTemperatureProblem != null) problems.Add("Температура CPU " + collector.CpuTemperatureProblem);
             if (collector.GpuProblem != null) problems.Add("Видеокарта NVIDIA " + collector.GpuProblem);
             return problems.Count == 0 ? null : string.Join(Environment.NewLine, problems.ToArray());
+        }
+
+        private void ShowSandboxItems(ContextMenuStrip menu)
+        {
+            foreach (ToolStripItem item in sandboxItems)
+            {
+                menu.Items.Remove(item);
+                item.Dispose();
+            }
+            sandboxItems.Clear();
+            if (lastSnapshot == null || lastSnapshot.Sandbox == null) return;
+            ProcessUsageReport processes = lastSnapshot.Processes;
+            foreach (string line in SandboxText.Describe(lastSnapshot.Sandbox, processes == null ? null : processes.WslVm))
+            {
+                sandboxItems.Add(new ToolStripMenuItem(line.Replace("&", "&&")) { Enabled = false });
+            }
+            sandboxItems.Add(new ToolStripSeparator());
+            for (int index = 0; index < sandboxItems.Count; index++) menu.Items.Insert(index, sandboxItems[index]);
         }
 
         private void RetrySensors()
@@ -545,9 +602,9 @@ namespace DevMonitor
         private void UpdateTrayText(List<List<MetricRow>> groups)
         {
             var builder = new StringBuilder(Text);
-            foreach (List<MetricRow> group in groups)
+            for (int index = 0; index < MetricRowsFormatter.BaseGroupSizes.Length && index < groups.Count; index++)
             {
-                MetricRow row = group[0];
+                MetricRow row = groups[index][0];
                 if (!HasAnyValue(row)) continue;
                 builder.Append('\n').Append(row.Label).Append(' ');
                 foreach (ValueSegment segment in row.Segments) builder.Append(segment.Text.Trim());
