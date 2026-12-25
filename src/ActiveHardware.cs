@@ -31,9 +31,14 @@ namespace DevMonitor
 
         public static void Select(AppSettings settings)
         {
+            Select(settings, InstalledHardware.ProcessorName(), InstalledHardware.DisplayAdapterNames());
+        }
+
+        internal static void Select(AppSettings settings, string processorName, IEnumerable<string> adapterNames)
+        {
             List<HardwareProfile> catalog = HardwareCatalog.Load();
-            Cpu = Choose(catalog, HardwareKind.Cpu, settings.CpuProfileName, new[] { InstalledHardware.ProcessorName() }) ?? FallbackCpu;
-            selectedGpu = Choose(catalog, HardwareKind.Gpu, settings.GpuProfileName, InstalledHardware.DisplayAdapterNames()) ?? FallbackGpu;
+            Cpu = Choose(catalog, HardwareKind.Cpu, settings.CpuProfileName, new[] { processorName }) ?? FallbackCpu;
+            selectedGpu = Choose(catalog, HardwareKind.Gpu, settings.GpuProfileName, adapterNames) ?? FallbackGpu;
             Gpu = WithResolvedZones(selectedGpu);
             IsManualChoice = settings.CpuProfileName != null || settings.GpuProfileName != null;
             AppLog.Append("hardware: cpu=" + Cpu.Name + " (" + (settings.CpuProfileName == null ? "detected" : "from settings") + ")"

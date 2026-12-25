@@ -34,6 +34,11 @@ namespace DevMonitor
             bool hasDriver = PawnIoDriver.IsInstalled();
             string installed = UninstallRegistration.InstalledLocation();
             bool isUpdate = InstallTarget.IsUpdate(installed);
+            return OptionsFor(hasDriver, isUpdate, File.Exists(DesktopShortcut.ShortcutPath()));
+        }
+
+        internal static List<SetupOption> OptionsFor(bool hasDriver, bool isUpdate, bool hasShortcut)
+        {
             return new List<SetupOption>
             {
                 new SetupOption
@@ -41,7 +46,7 @@ namespace DevMonitor
                     Key = ShortcutKey,
                     Text = "Ярлык на рабочем столе",
                     Hint = "Ярлык запускает DevMonitor от администратора — иначе нет температуры CPU.",
-                    Checked = !isUpdate || File.Exists(DesktopShortcut.ShortcutPath())
+                    Checked = !isUpdate || hasShortcut
                 },
                 new SetupOption
                 {
@@ -131,7 +136,12 @@ namespace DevMonitor
 
         public static void AfterExtract(InstallRequest request, Action<int, string> report, List<string> notes)
         {
-            string target = request.TargetDirectory;
+            ResetData(request, report, notes);
+            ApplyShortcutAndDriver(request, report, notes);
+        }
+
+        internal static void ResetData(InstallRequest request, Action<int, string> report, List<string> notes)
+        {
             foreach (string marker in StaleSensorMarkers)
             {
                 string markerProblem = DeleteSetting(Path.Combine(AppIdentity.DataDirectory, marker));
@@ -150,6 +160,11 @@ namespace DevMonitor
                 SetupLog.Append("position.txt reset: " + (positionProblem ?? "done"));
                 if (positionProblem != null) notes.Add("Положение окна не сброшено — файл " + positionPath + " не удалился (" + positionProblem + ").");
             }
+        }
+
+        private static void ApplyShortcutAndDriver(InstallRequest request, Action<int, string> report, List<string> notes)
+        {
+            string target = request.TargetDirectory;
             if (request.Has(ShortcutKey))
             {
                 report(80, "Ярлык на рабочем столе…");
